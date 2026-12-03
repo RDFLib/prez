@@ -5,7 +5,6 @@ from typing import Any, List, Tuple
 from pyoxigraph import Store
 from rdflib import Graph, Namespace, URIRef
 
-from prez.cache import prefix_graph
 from prez.services.prez_logging import get_logger
 
 PREZ = Namespace("https://prez.dev/")
@@ -49,7 +48,7 @@ class Repo(ABC):
             ]
             retstore = s
         else:
-            g = Graph(namespace_manager=prefix_graph.namespace_manager)
+            g = Graph()
             graph_queries = [
                 self.rdf_query_to_rdflib_graph(query, into_graph=g)
                 for query in rdf_queries
