@@ -1,0 +1,38 @@
+# Extract of vocabularies/BoreholePurpose.ttl from https://github.com/GeoscienceAustralia/ga-vocabs
+# (CC BY 4.0): the concept scheme and one concept, with the original PREFIX declarations.
+PREFIX : <https://pid.geoscience.gov.au/def/voc/ga/BoreholePurpose/>
+PREFIX astatus: <https://linked.data.gov.au/def/reg-statuses/>
+PREFIX cs: <https://pid.geoscience.gov.au/def/voc/ga/BoreholePurpose>
+PREFIX dcat: <http://www.w3.org/ns/dcat#>
+PREFIX gavoc: <https://pid.geoscience.gov.au/def/voc/ga/>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+PREFIX schema: <https://schema.org/>
+PREFIX skos: <http://www.w3.org/2004/02/skos/core#>
+PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+
+:geochemistry
+    a skos:Concept ;
+    rdfs:isDefinedBy cs: ;
+    skos:definition "A borehole drilled primarily for the purpose of collecting samples for geochemical analysis."@en ;
+    skos:inScheme cs: ;
+    skos:prefLabel "geochemistry"@en ;
+    skos:topConceptOf cs: ;
+    schema:identifier "geochemistry"^^xsd:token ;
+.
+
+cs:
+    a skos:ConceptScheme ;
+    skos:definition "Purpose or intention for which the borehole was drilled. eg, exploration, development or production, geotechnical. Equivalent to PPDM Business Intention."@en ;
+    skos:hasTopConcept :geochemistry ;
+    skos:prefLabel "Borehole Geology - Purpose"@en ;
+    dcat:contactPoint "Team Lead - Information Services; Energy, Minerals and Groundwater Division" ;
+    schema:citation "Geoscience Australia Borehole Purpose (BOREHOLE.LU_BOREHOLE_PURPOSES)" ;
+    schema:creator <https://linked.data.gov.au/org/ga> ;
+    schema:dateCreated "2022-08-09"^^xsd:date ;
+    schema:dateModified "2026-05-08"^^xsd:date ;
+    schema:identifier "https://pid.geoscience.gov.au/dataset/ga/148553"^^gavoc:eCatID ;
+    schema:keywords <https://pid.geoscience.gov.au/def/voc/ga/DataThemes/sample_acquisition_and_management> ;
+    schema:publisher <https://linked.data.gov.au/org/ga> ;
+    schema:status astatus:experimental ;
+    schema:version "1" ;
+.
