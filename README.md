@@ -109,6 +109,7 @@ An example .env file with the minimum required variables is in the repo as [`.en
 - **`SPARQL_USERNAME`**: A username for the Prez SPARQL endpoint, if required by the RDF DB. Default is `None`.
 - **`SPARQL_PASSWORD`**: A password for the Prez SPARQL endpoint, if required by the RDF DB. Default is `None`.
 - **`ENABLE_SPARQL_ENDPOINT`**: Whether to enable the SPARQL endpoint. I.e. whether prez exposes the remote repository's SPARQL endpoint (typically a triplestore). Default is `False`. NB the SPARQL endpoint when enabled supports POST requests. Prez itself does not make any updates to the remote repository (e.g. the remote Triplestore), however, if the remote SPARQL endpoint is enabled it is then possible that users can make updates to the remote repository using the SPARQL endpoint.
+- **`SPARQL_ALLOW_SERVICE_CLAUSE`**: Whether the SPARQL endpoint passes queries with a `SERVICE` clause to the remote repository. Default is `False`, in which case Prez parses each query and refuses one with a `SERVICE` clause, or one it can't parse, with HTTP 400.
 
 
 #### Network Configuration
