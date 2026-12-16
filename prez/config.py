@@ -95,6 +95,7 @@ class Settings(BaseSettings):
         EP["system/profile-object"],
     ]
     enable_sparql_endpoint: bool = False
+    sparql_allow_service_clause: bool = False
     enable_ogc_features: bool = True
     ogc_features_mount_path: str = (
         "/catalogs/{catalogId}/collections/{recordsCollectionId}/features"

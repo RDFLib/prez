@@ -2,7 +2,8 @@ import io
 from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, Depends, Form
+import sparqlib
+from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import JSONResponse, Response
 from rdflib import Graph, Namespace
 from starlette.background import BackgroundTask
@@ -10,6 +11,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import StreamingResponse
 
+from prez.config import settings
 from prez.dependencies import get_data_repo, get_system_repo
 from prez.renderers.renderer import return_annotated_rdf
 from prez.repositories import Repo
@@ -49,6 +51,18 @@ async def sparql_get_passthrough(
     )
 
 
+def reject_service_clause(query: str) -> None:
+    """Raise HTTP 400 if the query has a SERVICE clause, or can't be parsed to check."""
+    try:
+        tree = sparqlib.parse_query(query, preserve_comments=False)
+    except sparqlib.SparqlSyntaxError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid SPARQL query: {e}")
+    if any(tree.find_data("service_graph_pattern")):
+        raise HTTPException(
+            status_code=400, detail="SERVICE clauses aren't allowed in queries."
+        )
+
+
 async def sparql_endpoint_handler(
     query: str, request: Request, repo: Repo, system_repo, method="GET"
 ):
@@ -61,6 +75,8 @@ async def sparql_endpoint_handler(
         }
     )
     await pmts.setup()
+    if not settings.sparql_allow_service_clause:
+        reject_service_clause(query)
     if (
         pmts.requested_mediatypes is not None
         and "anot+" in pmts.requested_mediatypes[0][0]

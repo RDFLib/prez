@@ -1,4 +1,8 @@
+from unittest.mock import patch
+
 import pytest
+
+from prez.config import settings
 
 
 def test_select(client):
@@ -73,3 +77,38 @@ def test_insert_as_query(client):
         },
     )
     assert r.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * WHERE { SERVICE <http://example.com/sparql> { ?s ?p ?o } }",
+        "SELECT * WHERE { { SELECT * WHERE { service silent <http://example.com/sparql> { ?s ?p ?o } } } }",
+        "CONSTRUCT { ?s ?p ?o } WHERE { OPTIONAL { SERVICE ?endpoint { ?s ?p ?o } } }",
+    ],
+)
+def test_service_clause_rejected(client, query):
+    """check that a query with a SERVICE clause anywhere returns a 400 response."""
+    r = client.get("/sparql", params={"query": query})
+    assert r.status_code == 400
+    assert "SERVICE" in r.json()["detail"]
+
+    r = client.post("/sparql", data={"query": query})
+    assert r.status_code == 400
+
+
+def test_service_clause_allowed(client):
+    """check that queries aren't checked for SERVICE clauses when they're allowed."""
+    query = "SELECT * WHERE { ?s ?p ?o } LIMIT 1"
+    with patch.object(settings, "sparql_allow_service_clause", True):
+        with patch("prez.routers.sparql.reject_service_clause") as reject:
+            r = client.get("/sparql", params={"query": query})
+    assert r.status_code == 200
+    reject.assert_not_called()
+
+
+def test_unparseable_query_rejected(client):
+    """check that a SPARQL 1.2 query that can't be checked for SERVICE returns a 400 response."""
+    r = client.get("/sparql", params={"query": "SELECT * WHERE { <<?s ?p ?o>> ?q ?z }"})
+    assert r.status_code == 400
+    assert r.json()["detail"].startswith("Invalid SPARQL query")
