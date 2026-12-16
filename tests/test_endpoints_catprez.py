@@ -3,20 +3,23 @@ from rdflib.namespace import DCAT, RDF
 
 
 def test_catalog_listing_anot(client):
-    r = client.get("/catalogs?_mediatype=text/turtle&_profile=prez:OGCListingProfile")
-    response_graph = Graph().parse(data=r.text)
-    expected_response_1 = (
+    # As in conftest.link_for, neither catalog is guaranteed to be on the
+    # default first page of this unordered listing. Fetch the whole fixture.
+    r = client.get(
+        "/catalogs",
+        params={
+            "_mediatype": "text/turtle",
+            "_profile": "prez:OGCListingProfile",
+            "limit": 1000,
+        },
+    )
+    assert r.status_code == 200
+    response_graph = Graph().parse(data=r.text, format="turtle")
+    catalogs = set(response_graph.subjects(RDF.type, DCAT.Catalog))
+    assert {
         URIRef("https://example.com/CatalogOne"),
-        RDF.type,
-        DCAT.Catalog,
-    )
-    expected_response_2 = (
         URIRef("https://example.com/CatalogTwo"),
-        RDF.type,
-        DCAT.Catalog,
-    )
-    assert next(response_graph.triples(expected_response_1))
-    assert next(response_graph.triples(expected_response_2))
+    } <= catalogs
 
 
 def test_catalog_anot(client, a_catprez_catalog_link):
