@@ -1,4 +1,3 @@
-import hashlib
 import time
 from typing import Any
 from urllib.parse import quote_plus, urlsplit, urlunsplit
@@ -11,16 +10,16 @@ from prez.config import settings
 from prez.repositories.base import Repo
 from prez.services.connegp_service import OXIGRAPH_SERIALIZER_TYPES_MAP
 from prez.services.prez_logging import get_logger, record_downstream_timing
-from prez.services.telemetry import traced_query
+from prez.services.telemetry import (
+    query_fingerprint as _query_fingerprint,
+    telemetry_enabled,
+    traced_query,
+)
 
 PREZ = Namespace("https://prez.dev/")
 
 
 log = get_logger(__name__)
-
-
-def _query_fingerprint(query: str) -> str:
-    return hashlib.sha256(query.encode("utf-8")).hexdigest()[:12]
 
 
 def _safe_endpoint(endpoint: str) -> str:
@@ -70,7 +69,9 @@ class RemoteSparqlRepo(Repo):
                 "the environment variable or the config file."
             )
 
-    async def _send_query(self, query: str, mediatype="text/turtle") -> httpx.Response:
+    async def _send_query(
+        self, query: str, mediatype="text/turtle", *, query_id: str | None = None
+    ) -> httpx.Response:
         """Sends a SPARQL query asynchronously.
         Args: query: str: A SPARQL query to be sent asynchronously.
         Returns: httpx.Response: A httpx.Response object
@@ -86,7 +87,7 @@ class RemoteSparqlRepo(Repo):
             headers=headers,
             data=data,
         )
-        query_id = _query_fingerprint(query)
+        query_id = query_id or _query_fingerprint(query)
         t0 = time.perf_counter()
         try:
             response = await self.async_client.send(query_rq, stream=True)
@@ -136,7 +137,7 @@ class RemoteSparqlRepo(Repo):
     ) -> None:
         try:
             response.raise_for_status()
-        except httpx.HTTPStatusError as e:
+        except httpx.HTTPStatusError:
             content_bytes = await response.aread()
             log.error(
                 "Remote SPARQL request failed",
@@ -153,7 +154,7 @@ class RemoteSparqlRepo(Repo):
                 f"Remote SPARQL endpoint returned HTTP {response.status_code}",
                 request=response.request,
                 response=response,
-            ) from e
+            ) from None
 
     @traced_query("rdflib_graph")
     async def rdf_query_to_rdflib_graph(
@@ -166,7 +167,7 @@ class RemoteSparqlRepo(Repo):
         """
         query_id = _query_fingerprint(query)
         total_start = time.perf_counter()
-        response: httpx.Response = await self._send_query(query)
+        response: httpx.Response = await self._send_query(query, query_id=query_id)
         response_format = response.headers.get("content-type", "application/n-triples")
         response_format = response_format.split(";")[
             0
@@ -210,7 +211,7 @@ class RemoteSparqlRepo(Repo):
         """
         query_id = _query_fingerprint(query)
         total_start = time.perf_counter()
-        response: httpx.Response = await self._send_query(query)
+        response: httpx.Response = await self._send_query(query, query_id=query_id)
         response_format = response.headers.get("content-type", "application/n-triples")
         response_format = response_format.split(";")[
             0
@@ -256,8 +257,10 @@ class RemoteSparqlRepo(Repo):
         The optional context parameter allows an identifier to be supplied with the query, such that multiple results can be
         distinguished from each other.
         """
-        response = await self._send_query(query, "application/sparql-results+json")
         query_id = _query_fingerprint(query)
+        response = await self._send_query(
+            query, "application/sparql-results+json", query_id=query_id
+        )
         read_start = time.perf_counter()
         await response.aread()
         read_end = time.perf_counter()
@@ -275,17 +278,22 @@ class RemoteSparqlRepo(Repo):
         )
         return context, response.json()["results"]["bindings"]
 
+    @traced_query("passthrough")
     async def sparql(
         self, query: str, raw_headers: list[tuple[bytes, bytes]], method: str = "GET"
     ):
         """Sends a request (containing a SPARQL query in the URL parameters) to a proxied SPARQL endpoint."""
         query_id = _query_fingerprint(query)
         total_start = time.perf_counter()
-        # Convert raw_headers to a dict, excluding the 'host' header
+        # Let HTTPX inject only the configured context. Copying these headers
+        # verbatim would defeat OTEL_PROPAGATORS=tracecontext (or none).
+        excluded = {b"host", b"x-request-id"}
+        if telemetry_enabled():
+            excluded.update({b"traceparent", b"tracestate", b"baggage"})
         headers = {
             k.decode("utf-8"): v.decode("utf-8")
             for k, v in raw_headers
-            if k.lower() not in {b"host", b"x-request-id"}
+            if k.lower() not in excluded
         }
 
         if method == "GET":

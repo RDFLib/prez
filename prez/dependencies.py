@@ -1,4 +1,3 @@
-import hashlib
 import json
 from pathlib import Path
 from urllib.parse import urlparse
@@ -57,13 +56,12 @@ from prez.services.query_generation.shacl import (
     PropertyShape,
     get_nodeshape,
 )
-from prez.services.telemetry import instrument_http_client
+from prez.services.telemetry import (
+    instrument_http_client,
+    query_fingerprint as _query_fingerprint,
+)
 
 logger = get_logger(__name__)
-
-
-def _query_fingerprint(query: object) -> str:
-    return hashlib.sha256(str(query).encode("utf-8")).hexdigest()[:12]
 
 
 async def get_async_http_client():

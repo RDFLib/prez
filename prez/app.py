@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -119,7 +120,20 @@ async def lifespan(app: FastAPI):
     setup_logger(app.state.settings)
     log = get_logger("prez")
     log.info("Application starting")
+    try:
+        await _startup(app, log)
+        yield
+    finally:
+        log.info("Shutting down...")
+        try:
+            client = getattr(app.state, "http_async_client", None)
+            if client is not None:
+                await client.aclose()
+        finally:
+            await asyncio.to_thread(flush_telemetry)
 
+
+async def _startup(app: FastAPI, log):
     # One trace for all startup work, rather than a root trace per startup query.
     with startup_span():
         mounted_apps = []
@@ -194,17 +208,6 @@ async def lifespan(app: FastAPI):
 
         # dynamic routes are either: custom routes if enabled, else default prez "data" routes are added dynamically
         app.include_router(create_dynamic_router())
-
-    yield
-
-    # Shutdown
-    log.info("Shutting down...")
-
-    # close all SPARQL async clients
-    if app.state.settings.sparql_repo_type == "remote":
-        await app.state.http_async_client.aclose()
-
-    flush_telemetry()
 
 
 def assemble_app(

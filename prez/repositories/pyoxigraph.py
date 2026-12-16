@@ -205,6 +205,7 @@ class PyoxigraphRepo(Repo):
             self._sync_tabular_query_to_table, query, context
         )
 
+    @traced_query("passthrough")
     async def sparql(
         self, query: str, raw_headers: list[tuple[bytes, bytes]], method: str = ""
     ) -> list | Graph | bool:

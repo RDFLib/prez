@@ -30,7 +30,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+import httpx
 from opentelemetry import metrics, trace
+
+from prez.services.telemetry_privacy import HttpTracerProvider, SafeExceptionFilter
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +48,25 @@ _meter = metrics.get_meter(INSTRUMENTATION_SCOPE)
 sparql_query_duration = _meter.create_histogram(
     "prez.sparql.query.duration",
     unit="s",
+    # The SDK's first positive default boundary is 5 (seconds here, not ms).
+    explicit_bucket_boundaries_advisory=[
+        0.001,
+        0.0025,
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1,
+        2.5,
+        5,
+        10,
+        30,
+        60,
+        120,
+    ],
     description="Time to run a SPARQL query and load its results, by repository type.",
 )
 cache_lookups = _meter.create_counter(
@@ -81,7 +103,12 @@ def _is_unset(provider: Any) -> bool:
     sets a real one; they are ``ProxyTracerProvider``, ``_ProxyMeterProvider`` and
     ``ProxyLoggerProvider``.
     """
-    return type(provider).__name__.lstrip("_").startswith("Proxy")
+    cls = type(provider)
+    return cls.__module__.startswith("opentelemetry.") and cls.__name__ in {
+        "ProxyTracerProvider",
+        "_ProxyMeterProvider",
+        "ProxyLoggerProvider",
+    }
 
 
 def _exporter_choice(signal: str) -> str:
@@ -180,7 +207,7 @@ def _logging_handler_class():
     return LoggingHandler
 
 
-def _configure_traces(resource) -> None:
+def _build_traces(resource):
     if not _is_unset(trace.get_tracer_provider()):
         log.info(
             "Using the OpenTelemetry tracer provider that is already configured",
@@ -201,11 +228,10 @@ def _configure_traces(resource) -> None:
         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     elif choice == "console":
         provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
-    trace.set_tracer_provider(provider)
-    _state.owned_providers.append(provider)
+    return provider
 
 
-def _configure_metrics(resource) -> None:
+def _build_metrics(resource):
     if not _is_unset(metrics.get_meter_provider()):
         log.info(
             "Using the OpenTelemetry meter provider that is already configured",
@@ -228,12 +254,10 @@ def _configure_metrics(resource) -> None:
         readers.append(PeriodicExportingMetricReader(OTLPMetricExporter()))
     elif choice == "console":
         readers.append(PeriodicExportingMetricReader(ConsoleMetricExporter()))
-    provider = MeterProvider(resource=resource, metric_readers=readers)
-    metrics.set_meter_provider(provider)
-    _state.owned_providers.append(provider)
+    return MeterProvider(resource=resource, metric_readers=readers)
 
 
-def _configure_logs(resource) -> None:
+def _build_logs(resource):
     logs_api = _logs_api()
     if _is_unset(logs_api.get_logger_provider()):
         choice = _exporter_choice("logs")
@@ -247,19 +271,22 @@ def _configure_logs(resource) -> None:
             _otlp_log_exporter() if choice == "otlp" else ConsoleLogRecordExporter()
         )
         provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
-        logs_api.set_logger_provider(provider)
-        _state.owned_providers.append(provider)
+        return provider
     else:
         log.info(
             "Using the OpenTelemetry logger provider that is already configured",
             extra={"event.name": "telemetry.logs.external_provider"},
         )
-    # Distros attach their logging handler to the root logger, which never sees
-    # Prez's records because the "prez" logger does not propagate. setup_logger()
-    # attaches this handler to the "prez" logger instead.
-    _state.log_handler = _logging_handler_class()(
-        logger_provider=logs_api.get_logger_provider()
-    )
+
+
+@functools.cache
+def _load_instrumentations():
+    # Fail before installing any process-wide providers, not at app startup or
+    # on the first remote request, if only part of the extra is installed.
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+    return FastAPIInstrumentor, HTTPXClientInstrumentor
 
 
 def setup_telemetry(settings: Any) -> bool:
@@ -287,22 +314,51 @@ def setup_telemetry(settings: Any) -> bool:
             },
         )
 
+    # Global providers cannot be rolled back. Stage all imports, exporters and
+    # handlers first, and dispose of any workers started by a failed setup.
+    pending = []
+    handler = None
+
+    def stage(provider, install):
+        if provider is not None:
+            pending.append((install, provider))
+        return provider
+
     try:
         resource = _build_resource(settings)
-        _configure_traces(resource)
-        _configure_metrics(resource)
-        _configure_logs(resource)
-    except ImportError as exc:
+        _load_instrumentations()
+        logs_api = _logs_api()
+        stage(_build_traces(resource), trace.set_tracer_provider)
+        stage(_build_metrics(resource), metrics.set_meter_provider)
+        logger_provider = stage(_build_logs(resource), logs_api.set_logger_provider)
+        if logger_provider is None:
+            logger_provider = logs_api.get_logger_provider()
+        if not _is_unset(logger_provider):
+            handler = _logging_handler_class()(logger_provider=logger_provider)
+            handler.addFilter(SafeExceptionFilter())
+    except (ImportError, ValueError, TypeError) as exc:
+        for _, provider in reversed(pending):
+            with contextlib.suppress(Exception):
+                provider.shutdown()
+        reason = (
+            f"missing or incompatible module {exc.name or 'unknown'}; install prez[otel]"
+            if isinstance(exc, ImportError)
+            else "invalid SDK or exporter configuration"
+        )
         log.error(
-            "OTEL_ENABLED is true but the OpenTelemetry SDK is not installed; "
-            "install prez with the 'otel' extra. Continuing without telemetry.",
+            "OpenTelemetry setup failed (%s). Continuing without telemetry.",
+            reason,
             extra={
-                "event.name": "telemetry.sdk.missing",
+                "event.name": "telemetry.setup.failed",
                 "error.type": type(exc).__name__,
             },
         )
         return False
 
+    for install, provider in pending:
+        install(provider)
+        _state.owned_providers.append(provider)
+    _state.log_handler = handler
     _state.enabled = True
     return True
 
@@ -314,9 +370,11 @@ def instrument_app(app: Any) -> None:
     """
     if not _state.enabled:
         return
-    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-
-    FastAPIInstrumentor.instrument_app(app)
+    FastAPIInstrumentor, _ = _load_instrumentations()
+    if not getattr(app, "_is_instrumented_by_opentelemetry", False):
+        FastAPIInstrumentor.instrument_app(
+            app, tracer_provider=HttpTracerProvider(), exclude_spans=["receive", "send"]
+        )
 
 
 def instrument_http_client(client: Any) -> Any:
@@ -325,9 +383,13 @@ def instrument_http_client(client: Any) -> Any:
     The instrumentation removes credentials from the URLs it records.
     """
     if _state.enabled:
-        from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-
-        HTTPXClientInstrumentor.instrument_client(client)
+        _, HTTPXClientInstrumentor = _load_instrumentations()
+        # Class-level instrumentation wraps the transport, not the instance;
+        # instrument_client alone doesn't detect it and would record twice.
+        if not HTTPXClientInstrumentor().is_instrumented_by_opentelemetry:
+            HTTPXClientInstrumentor.instrument_client(
+                client, tracer_provider=HttpTracerProvider()
+            )
     return client
 
 
@@ -338,9 +400,15 @@ def get_log_handler() -> logging.Handler | None:
 
 def flush_telemetry(timeout_millis: int = 5000) -> None:
     """Flush the providers Prez created. Providers owned by a distro are left alone."""
+    deadline = time.monotonic() + timeout_millis / 1000
     for provider in _state.owned_providers:
         try:
-            provider.force_flush(timeout_millis)
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0 or provider.force_flush(remaining) is False:
+                log.warning(
+                    "OpenTelemetry flush timed out",
+                    extra={"event.name": "telemetry.flush.timeout"},
+                )
         except Exception:  # never let a telemetry backend failure break shutdown
             log.warning(
                 "OpenTelemetry flush failed",
@@ -351,6 +419,8 @@ def flush_telemetry(timeout_millis: int = 5000) -> None:
 
 def current_trace_ids() -> dict[str, str]:
     """``trace_id`` and ``span_id`` of the active span, for stdout logs."""
+    if not _state.enabled:
+        return {}
     context = trace.get_current_span().get_span_context()
     if not context.is_valid:
         return {}
@@ -361,6 +431,8 @@ def current_trace_ids() -> dict[str, str]:
 
 
 def set_span_attributes(attributes: dict[str, Any]) -> None:
+    if not _state.enabled:
+        return
     span = trace.get_current_span()
     if span.is_recording():
         span.set_attributes(attributes)
@@ -374,12 +446,53 @@ def startup_span():
     uses up rate-limited sampling budgets (such as the Azure Monitor distro's
     default) just as the first requests arrive.
     """
-    with _tracer.start_as_current_span("prez startup"):
+    if not _state.enabled:
         yield
+        return
+    with _tracer.start_as_current_span(
+        "prez startup", record_exception=False, set_status_on_exception=False
+    ) as span:
+        try:
+            yield
+        except BaseException as exc:
+            _mark_error(span, exc)
+            raise
 
 
-def _fingerprint(query: object) -> str:
+def _mark_error(span, exc):
+    span.set_attribute("error.type", type(exc).__name__)
+    span.set_status(trace.Status(trace.StatusCode.ERROR))
+
+
+def query_fingerprint(query: object) -> str:
     return hashlib.sha256(str(query).encode("utf-8")).hexdigest()[:12]
+
+
+class _ObservedStream(httpx.AsyncByteStream):
+    """Finish the detached passthrough observation at EOF, error or early close."""
+
+    def __init__(self, stream, finish):
+        self.stream = stream
+        self.finish = finish
+
+    async def __aiter__(self):
+        try:
+            async for chunk in self.stream:
+                yield chunk
+        except BaseException as exc:
+            self.finish(exc)
+            raise
+        else:
+            self.finish()
+
+    async def aclose(self):
+        try:
+            await self.stream.aclose()
+        except BaseException as exc:
+            self.finish(exc)
+            raise
+        finally:
+            self.finish()
 
 
 T = TypeVar("T")
@@ -398,29 +511,51 @@ def traced_query(
     def decorator(method: Callable[..., Awaitable[T]]) -> Callable[..., Awaitable[T]]:
         @functools.wraps(method)
         async def wrapper(self, query, *args, **kwargs) -> T:
+            if not _state.enabled:
+                return await method(self, query, *args, **kwargs)
             repository_type = getattr(self, "repository_type", "unknown")
             metric_attributes = {
                 "prez.repository.type": repository_type,
                 "prez.sparql.result_kind": result_kind,
             }
             start = time.perf_counter()
-            with _tracer.start_as_current_span(f"sparql {result_kind}") as span:
-                if span.is_recording():
-                    span.set_attributes(
-                        {
-                            **metric_attributes,
-                            "prez.sparql.query_fingerprint": _fingerprint(query),
-                        }
-                    )
-                try:
-                    return await method(self, query, *args, **kwargs)
-                except Exception as exc:
+            span = _tracer.start_span(
+                f"sparql {result_kind}", attributes=metric_attributes
+            )
+            finished = False
+
+            def finish(exc=None):
+                nonlocal finished
+                if finished:
+                    return
+                finished = True
+                if exc is not None:
                     metric_attributes["error.type"] = type(exc).__name__
-                    raise
-                finally:
-                    sparql_query_duration.record(
-                        time.perf_counter() - start, metric_attributes
-                    )
+                    _mark_error(span, exc)
+                sparql_query_duration.record(
+                    time.perf_counter() - start, metric_attributes
+                )
+                span.end()
+
+            # Never capture arbitrary exceptions or chained HTTPX URLs. Detach
+            # context before returning a stream: it may run in a different task.
+            try:
+                with trace.use_span(
+                    span, record_exception=False, set_status_on_exception=False
+                ):
+                    if span.is_recording():
+                        span.set_attribute(
+                            "prez.sparql.query_fingerprint", query_fingerprint(query)
+                        )
+                    result = await method(self, query, *args, **kwargs)
+            except BaseException as exc:
+                finish(exc)
+                raise
+            if isinstance(result, httpx.Response) and not result.is_closed:
+                result.stream = _ObservedStream(result.stream, finish)
+            else:
+                finish()
+            return result
 
         return wrapper
 
@@ -428,4 +563,7 @@ def traced_query(
 
 
 def record_cache_lookup(cache_name: str, result: str) -> None:
-    cache_lookups.add(1, {"prez.cache.name": cache_name, "prez.cache.result": result})
+    if _state.enabled:
+        cache_lookups.add(
+            1, {"prez.cache.name": cache_name, "prez.cache.result": result}
+        )
