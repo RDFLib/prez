@@ -1,5 +1,7 @@
 # OpenTelemetry-Aligned Logging Stopgap
 
+> **Status:** OpenTelemetry support has since been added as an opt-in feature. See [opentelemetry.md](./opentelemetry.md). The structured stdout logging described here remains, and is the only request timing available when OpenTelemetry is off. For that reason the manual downstream timing has been kept rather than removed (step 7 below).
+
 ## Objective
 
 Provide useful structured request and performance logs now while keeping a clear migration path to proper OpenTelemetry tracing, metrics, and log export.

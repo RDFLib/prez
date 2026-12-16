@@ -1,0 +1,40 @@
+# Send Prez's telemetry to Azure Monitor Application Insights.
+#
+# Use with otel/opentelemetry-collector-contrib, which includes the azuremonitor
+# exporter. Set APPLICATIONINSIGHTS_CONNECTION_STRING in the Collector's environment
+# (from a secret), not Prez's: Prez needs only OTEL_EXPORTER_OTLP_ENDPOINT pointing here.
+#
+# In Application Insights, Prez's server spans appear as requests, its SPARQL HTTP
+# calls as dependencies, its logs as traces, and service.name ("prez" by default)
+# as the cloud role name.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch: {}
+
+exporters:
+  azuremonitor:
+    connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [azuremonitor]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [azuremonitor]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [azuremonitor]

@@ -57,6 +57,7 @@ from prez.services.query_generation.shacl import (
     PropertyShape,
     get_nodeshape,
 )
+from prez.services.telemetry import instrument_http_client
 
 logger = get_logger(__name__)
 
@@ -66,13 +67,15 @@ def _query_fingerprint(query: object) -> str:
 
 
 async def get_async_http_client():
-    return httpx.AsyncClient(
-        auth=(
-            (settings.sparql_username, settings.sparql_password)
-            if settings.sparql_username
-            else None
-        ),
-        timeout=settings.sparql_timeout,
+    return instrument_http_client(
+        httpx.AsyncClient(
+            auth=(
+                (settings.sparql_username, settings.sparql_password)
+                if settings.sparql_username
+                else None
+            ),
+            timeout=settings.sparql_timeout,
+        )
     )
 
 

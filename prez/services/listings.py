@@ -65,6 +65,7 @@ from prez.services.query_generation.umbrella import (
     PrezQueryConstructor,
     merge_listing_query_grammar_inputs,
 )
+from prez.services.telemetry import record_cache_lookup
 
 log = get_logger(__name__)
 
@@ -195,6 +196,7 @@ async def handle_queryables_rdf_response(
         )
 
         if cached_content is not None:
+            record_cache_lookup("queryables", "hit")
             log.debug(
                 "Queryables cache hit",
                 extra={
@@ -206,6 +208,7 @@ async def handle_queryables_rdf_response(
             )
             return io.BytesIO(cached_content), {"Content-Encoding": "gzip"}
     else:
+        record_cache_lookup("queryables", "skip")
         log.debug(
             "Queryables cache skipped because gzip was not accepted",
             extra={
@@ -217,6 +220,7 @@ async def handle_queryables_rdf_response(
         )
 
     # Cache miss - do the expensive work
+    record_cache_lookup("queryables", "miss")
     log.debug(
         "Queryables cache miss",
         extra={

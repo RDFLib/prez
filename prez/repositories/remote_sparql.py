@@ -11,6 +11,7 @@ from prez.config import settings
 from prez.repositories.base import Repo
 from prez.services.connegp_service import OXIGRAPH_SERIALIZER_TYPES_MAP
 from prez.services.prez_logging import get_logger, record_downstream_timing
+from prez.services.telemetry import traced_query
 
 PREZ = Namespace("https://prez.dev/")
 
@@ -58,6 +59,8 @@ class _TimedSparqlStream(httpx.AsyncByteStream):
 
 
 class RemoteSparqlRepo(Repo):
+    repository_type = "remote"
+
     def __init__(self, async_client: httpx.AsyncClient):
         self.async_client = async_client
         if not settings.sparql_endpoint:
@@ -152,6 +155,7 @@ class RemoteSparqlRepo(Repo):
                 response=response,
             ) from e
 
+    @traced_query("rdflib_graph")
     async def rdf_query_to_rdflib_graph(
         self, query: str, into_graph: Graph | None = None
     ) -> Graph:
@@ -195,6 +199,7 @@ class RemoteSparqlRepo(Repo):
         )
         return parsed
 
+    @traced_query("oxigraph_store")
     async def rdf_query_to_oxigraph_store(
         self, query: str, into_store: Store | None = None
     ) -> Store:
@@ -242,6 +247,7 @@ class RemoteSparqlRepo(Repo):
         )
         return s
 
+    @traced_query("table")
     async def tabular_query_to_table(
         self, query: str, context: URIRef | None = None
     ) -> tuple[URIRef | None, list[dict[str, Any]]]:

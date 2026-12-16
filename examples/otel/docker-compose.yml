@@ -1,0 +1,41 @@
+# Prez -> OpenTelemetry Collector -> Jaeger.
+#
+#   docker compose up --build
+#   curl -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' localhost:8000/catalogs
+#   open http://localhost:16686  (service "prez")
+#
+# Prez only ever speaks OTLP to the Collector. To send to another backend, change the
+# Collector's exporters, not Prez: collector-azure-monitor.yaml sends the same data to
+# Azure Monitor Application Insights.
+services:
+  prez:
+    build:
+      context: ../..
+    ports:
+      - "8000:8000"
+    environment:
+      SPARQL_REPO_TYPE: pyoxigraph_memory
+      PYOXIGRAPH_DATA_DIR: /test_data
+      LOG_FORMAT: json
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=local
+      OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: health
+      OTEL_METRIC_EXPORT_INTERVAL: "15000"
+    volumes:
+      - ../../test_data:/test_data:ro
+    depends_on:
+      - otel-collector
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./collector.yaml:/etc/otelcol/config.yaml:ro
+    depends_on:
+      - jaeger
+
+  jaeger:
+    image: jaegertracing/jaeger:latest
+    ports:
+      - "16686:16686"

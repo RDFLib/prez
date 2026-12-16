@@ -3,18 +3,13 @@ from typing import Any
 
 import pyoxigraph
 from fastapi.concurrency import run_in_threadpool
-from pyoxigraph import (
-    QueryBoolean,
-    QuerySolutions,
-    QueryTriples,
-    RdfFormat,
-    Store,
-)
+from pyoxigraph import QueryBoolean, QuerySolutions, QueryTriples, RdfFormat, Store
 from rdflib import Graph, Namespace, URIRef
 
 from prez.exceptions.model_exceptions import InvalidSPARQLQueryException
 from prez.repositories.base import Repo
 from prez.services.prez_logging import get_logger
+from prez.services.telemetry import traced_query
 
 PREZ = Namespace("https://prez.dev/")
 
@@ -23,6 +18,8 @@ log = get_logger(__name__)
 
 
 class PyoxigraphRepo(Repo):
+    repository_type = "pyoxigraph"
+
     def __init__(self, pyoxi_store: Store):
         self.pyoxi_store = pyoxi_store
         self.into_store_write_locks = {}
@@ -146,6 +143,7 @@ class PyoxigraphRepo(Repo):
         else:
             raise TypeError(f"Unexpected result class {type(results)}")
 
+    @traced_query("rdflib_graph")
     async def rdf_query_to_rdflib_graph(
         self, query: str, into_graph: Graph | None = None
     ) -> Graph:
@@ -172,6 +170,7 @@ class PyoxigraphRepo(Repo):
                 ):
                     del self.into_store_write_locks[id(into_graph)]
 
+    @traced_query("oxigraph_store")
     async def rdf_query_to_oxigraph_store(
         self, query: str, into_store: Store | None = None
     ) -> Store:
@@ -198,6 +197,7 @@ class PyoxigraphRepo(Repo):
                 ):
                     del self.into_store_write_locks[id(into_store)]
 
+    @traced_query("table")
     async def tabular_query_to_table(
         self, query: str, context: URIRef | None = None
     ) -> tuple[URIRef | None, list[dict[str, Any]]]:

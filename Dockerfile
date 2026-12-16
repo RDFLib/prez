@@ -24,7 +24,9 @@ COPY . .
 RUN poetry build
 RUN python3 -m venv --system-site-packages ${VIRTUAL_ENV}
 RUN ${VIRTUAL_ENV}/bin/pip3 install --upgrade "pip>=26.2.2"
-RUN ${VIRTUAL_ENV}/bin/pip3 install --no-cache-dir dist/*.whl
+# The otel extra adds the OpenTelemetry SDK and OTLP exporter. Telemetry stays off
+# unless OTEL_ENABLED=true.
+RUN ${VIRTUAL_ENV}/bin/pip3 install --no-cache-dir "$(ls dist/*.whl)[otel]"
 RUN ${VIRTUAL_ENV}/bin/pip3 install uvicorn
 
 

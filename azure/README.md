@@ -1,6 +1,6 @@
 # Prez Azure Function-App deployment files
 
-This directory contains the files required to build and start or publish Prez as an Azure Function-App, as well as a Dockerfile that 
+This directory contains the files required to build and start or publish Prez as an Azure Function-App, as well as a Dockerfile that
 can be used to build a container image for deploying the app as an Azure Container App.
 
 ## Publishing
@@ -8,7 +8,7 @@ There is a publish_or_start.sh script that can be used to either build and run t
 To call it, make sure you are not in the "azure" directory, instead run the script from the root of the project.
 
 ```bash
-./azure/publish_or_start.sh start|publish <function-app-name> --extra-options 
+./azure/publish_or_start.sh start|publish <function-app-name> --extra-options
 ```
 The FunctionAppName is required for publishing only, and is the name of the Azure Function-App that you want to publish to.
 Note, the FunctionAppName must be the second argument to the script, after any optional arguments.
@@ -37,3 +37,10 @@ To build the Docker container image, run the following command from the root of 
 ```bash
 docker build -t <image-name> -f azure/azure_functions.Dockerfile .
 ```
+
+## Telemetry (Application Insights)
+
+The Function App runs `assemble_app()`, so the options in [docs/opentelemetry.md](../docs/opentelemetry.md) apply:
+
+- **OTLP:** add the `otel` extra to the generated requirements (`poetry export --extras otel ...` in `publish_or_start.sh`, or `./dist/*.whl[otel]` in the Dockerfile). Then set `OTEL_ENABLED=true` and `OTEL_EXPORTER_OTLP_ENDPOINT` to a Collector that uses the `azuremonitor` exporter (see `examples/otel/collector-azure-monitor.yaml`).
+- **Azure Monitor distro:** also add `azure-monitor-opentelemetry` to the requirements. Call `configure_azure_monitor()` at the top of `function_app.py`, before `prez.app` is imported, and set `OTEL_ENABLED=true` and `APPLICATIONINSIGHTS_CONNECTION_STRING`. Prez uses the distro's providers. `examples/otel/azure-monitor-distro/prez_azure.py` shows the call.

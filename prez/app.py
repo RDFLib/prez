@@ -75,6 +75,12 @@ from prez.services.exception_catchers import (
 )
 from prez.services.generate_profiles import create_profiles_graph
 from prez.services.prez_logging import get_logger, setup_logger
+from prez.services.telemetry import (
+    flush_telemetry,
+    instrument_app,
+    setup_telemetry,
+    startup_span,
+)
 
 
 def prez_open_api_metadata(
@@ -114,78 +120,80 @@ async def lifespan(app: FastAPI):
     log = get_logger("prez")
     log.info("Application starting")
 
-    mounted_apps = []
-    # Find mounted sub-apps
-    for r in app.router.routes:
-        # assume all of the sub-apps do not have their own lifespan to set up their state
-        if isinstance(r, Mount):
-            mount_app = r.app
-            if (
-                isinstance(mount_app, (Starlette, FastAPI))
-                and mount_app is not app
-                and mount_app not in mounted_apps
-            ):
-                mounted_apps.append(mount_app)
-    # Announced once here rather than from get_pyoxi_store, which is a per-request
-    # dependency of get_data_repo and was logging on every request, including for
-    # repository types that never touch a pyoxigraph store.
-    log.info(f"Using {app.state.settings.sparql_repo_type} data repository")
-    if app.state.settings.sparql_repo_type == "pyoxigraph_memory":
-        app.state.pyoxi_store = pyoxi_store = get_pyoxi_store()
+    # One trace for all startup work, rather than a root trace per startup query.
+    with startup_span():
+        mounted_apps = []
+        # Find mounted sub-apps
+        for r in app.router.routes:
+            # assume all of the sub-apps do not have their own lifespan to set up their state
+            if isinstance(r, Mount):
+                mount_app = r.app
+                if (
+                    isinstance(mount_app, (Starlette, FastAPI))
+                    and mount_app is not app
+                    and mount_app not in mounted_apps
+                ):
+                    mounted_apps.append(mount_app)
+        # Announced once here rather than from get_pyoxi_store, which is a per-request
+        # dependency of get_data_repo and was logging on every request, including for
+        # repository types that never touch a pyoxigraph store.
+        log.info(f"Using {app.state.settings.sparql_repo_type} data repository")
+        if app.state.settings.sparql_repo_type == "pyoxigraph_memory":
+            app.state.pyoxi_store = pyoxi_store = get_pyoxi_store()
+            for mounted_app in mounted_apps:
+                mounted_app.state.pyoxi_store = pyoxi_store
+            app.state.repo = repo = PyoxigraphRepo(pyoxi_store)
+            await load_local_data_to_oxigraph(pyoxi_store)
+        elif app.state.settings.sparql_repo_type == "pyoxigraph_persistent":
+            app.state.pyoxi_store = pyoxi_store = get_pyoxi_store()
+            for mounted_app in mounted_apps:
+                mounted_app.state.pyoxi_store = pyoxi_store
+            app.state.repo = repo = PyoxigraphRepo(pyoxi_store)
+        elif app.state.settings.sparql_repo_type == "oxrdflib":
+            app.state.oxrdflib_store = oxrdflib_store = get_oxrdflib_store()
+            for mounted_app in mounted_apps:
+                mounted_app.state.oxrdflib_store = oxrdflib_store
+            app.state.repo = repo = OxrdflibRepo(oxrdflib_store)
+        elif app.state.settings.sparql_repo_type == "remote":
+            app.state.http_async_client = c = await get_async_http_client()
+            for mounted_app in mounted_apps:
+                mounted_app.state.http_async_client = c
+            app.state.repo = repo = RemoteSparqlRepo(c)
+            await healthcheck_sparql_endpoints()
+        else:
+            raise ValueError(
+                "SPARQL_REPO_TYPE must be one of 'pyoxigraph_memory', 'pyoxigraph_persistent', 'oxrdflib' or 'remote'"
+            )
+
+        await prefix_initialisation(repo)
+        await retrieve_remote_template_queries(repo)
+        await retrieve_jena_fts_shapes(repo)
+        await create_profiles_graph(repo)
+        await create_endpoints_graph(app.state)
+        await count_objects(repo)
+        await populate_api_info()
+
+        app.state.queryable_props = get_queryable_props()
+        app.state.pyoxi_system_store = system_store = get_system_store()
+        app.state.annotations_store = anno_store = get_annotations_store()
+
         for mounted_app in mounted_apps:
-            mounted_app.state.pyoxi_store = pyoxi_store
-        app.state.repo = repo = PyoxigraphRepo(pyoxi_store)
-        await load_local_data_to_oxigraph(pyoxi_store)
-    elif app.state.settings.sparql_repo_type == "pyoxigraph_persistent":
-        app.state.pyoxi_store = pyoxi_store = get_pyoxi_store()
-        for mounted_app in mounted_apps:
-            mounted_app.state.pyoxi_store = pyoxi_store
-        app.state.repo = repo = PyoxigraphRepo(pyoxi_store)
-    elif app.state.settings.sparql_repo_type == "oxrdflib":
-        app.state.oxrdflib_store = oxrdflib_store = get_oxrdflib_store()
-        for mounted_app in mounted_apps:
-            mounted_app.state.oxrdflib_store = oxrdflib_store
-        app.state.repo = repo = OxrdflibRepo(oxrdflib_store)
-    elif app.state.settings.sparql_repo_type == "remote":
-        app.state.http_async_client = c = await get_async_http_client()
-        for mounted_app in mounted_apps:
-            mounted_app.state.http_async_client = c
-        app.state.repo = repo = RemoteSparqlRepo(c)
-        await healthcheck_sparql_endpoints()
-    else:
-        raise ValueError(
-            "SPARQL_REPO_TYPE must be one of 'pyoxigraph_memory', 'pyoxigraph_persistent', 'oxrdflib' or 'remote'"
-        )
+            mounted_app.state.repo = repo
+            mounted_app.state.pyoxi_system_store = system_store
+            mounted_app.state.annotations_store = anno_store
 
-    await prefix_initialisation(repo)
-    await retrieve_remote_template_queries(repo)
-    await retrieve_jena_fts_shapes(repo)
-    await create_profiles_graph(repo)
-    await create_endpoints_graph(app.state)
-    await count_objects(repo)
-    await populate_api_info()
+        await retrieve_queryable_definitions(app.state, system_store)
+        await load_system_data_to_oxigraph(system_store)
+        await load_annotations_data_to_oxigraph(anno_store)
 
-    app.state.queryable_props = get_queryable_props()
-    app.state.pyoxi_system_store = system_store = get_system_store()
-    app.state.annotations_store = anno_store = get_annotations_store()
+        # Warm queryables cache to avoid thundering herd on first request
+        from prez.services.listings import warm_queryables_cache
 
-    for mounted_app in mounted_apps:
-        mounted_app.state.repo = repo
-        mounted_app.state.pyoxi_system_store = system_store
-        mounted_app.state.annotations_store = anno_store
+        system_repo = PyoxigraphRepo(system_store)
+        await warm_queryables_cache(data_repo=repo, system_repo=system_repo)
 
-    await retrieve_queryable_definitions(app.state, system_store)
-    await load_system_data_to_oxigraph(system_store)
-    await load_annotations_data_to_oxigraph(anno_store)
-
-    # Warm queryables cache to avoid thundering herd on first request
-    from prez.services.listings import warm_queryables_cache
-
-    system_repo = PyoxigraphRepo(system_store)
-    await warm_queryables_cache(data_repo=repo, system_repo=system_repo)
-
-    # dynamic routes are either: custom routes if enabled, else default prez "data" routes are added dynamically
-    app.include_router(create_dynamic_router())
+        # dynamic routes are either: custom routes if enabled, else default prez "data" routes are added dynamically
+        app.include_router(create_dynamic_router())
 
     yield
 
@@ -195,6 +203,8 @@ async def lifespan(app: FastAPI):
     # close all SPARQL async clients
     if app.state.settings.sparql_repo_type == "remote":
         await app.state.http_async_client.aclose()
+
+    flush_telemetry()
 
 
 def assemble_app(
@@ -215,6 +225,10 @@ def assemble_app(
     if description is None:
         description = _settings.prez_desc
     contact = _settings.prez_contact
+
+    # Before the app is built, so a distro or Prez's own SDK is in place for
+    # everything that follows. Only the first call in a process has any effect.
+    setup_telemetry(_settings)
 
     app = FastAPI(
         root_path=actual_root_path,
@@ -295,6 +309,10 @@ def assemble_app(
     # Register this last so correlation wraps every HTTP response, including responses
     # returned early by validation middleware.
     app.add_middleware(RequestCorrelationMiddleware)
+
+    # The OpenTelemetry middleware wraps the whole stack, outside all of the above,
+    # so every log record and span made while handling a request joins its trace.
+    instrument_app(app)
 
     return app
 
