@@ -1,0 +1,71 @@
+# Send Prez's telemetry to Azure Monitor Application Insights with native OTLP
+# ingestion, authenticating with a managed identity. No keys or secrets.
+#
+# Azure setup (see docs/opentelemetry.md):
+#   1. Create the Application Insights resource with OTLP support enabled. Its
+#      Overview page lists the endpoints below under "OTLP Connection Info".
+#   2. Give the Collector's managed identity (e.g. the Container App's identity)
+#      the "Monitoring Metrics Publisher" role on that resource's data
+#      collection rule (DCR).
+#   3. Set these Collector environment variables from the Overview page:
+#        AZURE_MONITOR_TRACES_ENDPOINT, AZURE_MONITOR_LOGS_ENDPOINT,
+#        AZURE_MONITOR_METRICS_ENDPOINT
+#      and, for a user-assigned identity, AZURE_CLIENT_ID.
+#
+# Azure Monitor requires delta metrics with exponential histograms. Set on Prez:
+#   OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta
+#   OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram
+#
+# Written for otel/opentelemetry-collector-contrib 0.167.0 (Microsoft's docs use the
+# older "otlphttp" name and batch processor, both deprecated). Use a version newer
+# than 0.150.0: azure_auth is used here only for outgoing requests, and must never be
+# added to a receiver's auth block on 0.124.0-0.150.0 (GHSA-pjv4-3c63-699f).
+receivers:
+  otlp:
+    protocols:
+      http:
+        # Prez runs in the same pod or replica; do not expose this port.
+        endpoint: localhost:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+extensions:
+  azure_auth:
+    # For AKS Workload ID replace this block with workload_identity as shown
+    # in docs/opentelemetry.md. A client ID alone is not a federated credential.
+    managed_identity:
+      # Empty for a system-assigned identity.
+      client_id: ${env:AZURE_CLIENT_ID:-}
+    scopes:
+      - https://monitor.azure.com/.default
+
+exporters:
+  otlp_http/azuremonitor:
+    traces_endpoint: ${env:AZURE_MONITOR_TRACES_ENDPOINT}
+    logs_endpoint: ${env:AZURE_MONITOR_LOGS_ENDPOINT}
+    metrics_endpoint: ${env:AZURE_MONITOR_METRICS_ENDPOINT}
+    auth:
+      authenticator: azure_auth
+    # Batching in the exporter's queue; replaces the deprecated batch processor.
+    sending_queue:
+      batch: {}
+
+service:
+  extensions: [azure_auth]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/azuremonitor]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/azuremonitor]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/azuremonitor]

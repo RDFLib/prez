@@ -37,6 +37,14 @@ pyoxigraph = "^0.5.6"
 oxrdflib = "^0.5.0"
 sparqlib = "^0.6.0"
 certifi = ">=2026.10.19" # Security minimum, certifi is otherwise only a transitive dependency.
+# The OpenTelemetry API is a no-op until an SDK is configured; the SDK, exporter and
+# instrumentations are in the optional "otel" extra.
+opentelemetry-api = "^1.39.0"
+opentelemetry-sdk = {version = "^1.39.0", optional = true }
+opentelemetry-exporter-otlp-proto-http = {version = "^1.39.0", optional = true }
+opentelemetry-instrumentation-fastapi = {version = ">=0.60b0", optional = true }
+opentelemetry-instrumentation-httpx = {version = ">=0.60b0", optional = true }
+opentelemetry-instrumentation-logging = {version = ">=0.60b0", optional = true }
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.2.1"
@@ -52,6 +60,13 @@ testcontainers = "^4.14.2"
 
 [tool.poetry.extras]
 server = ["uvicorn"]
+otel = [
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
+    "opentelemetry-instrumentation-fastapi",
+    "opentelemetry-instrumentation-httpx",
+    "opentelemetry-instrumentation-logging",
+]
 
 [tool.black]
 line-length = 88

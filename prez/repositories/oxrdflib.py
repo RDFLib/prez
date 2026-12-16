@@ -8,6 +8,7 @@ from rdflib import BNode, Graph, Literal, Namespace, URIRef
 
 from prez.repositories.base import Repo
 from prez.services.prez_logging import get_logger
+from prez.services.telemetry import traced_query
 
 PREZ = Namespace("https://prez.dev/")
 
@@ -16,6 +17,8 @@ log = get_logger(__name__)
 
 
 class OxrdflibRepo(Repo):
+    repository_type = "oxrdflib"
+
     def __init__(self, oxrdflib_graph: Graph):
         self.oxrdflib_graph = oxrdflib_graph
         self.into_store_write_locks = {}
@@ -82,6 +85,7 @@ class OxrdflibRepo(Repo):
             reformatted_results.append(reformatted_result)
         return context, reformatted_results
 
+    @traced_query("rdflib_graph")
     async def rdf_query_to_rdflib_graph(
         self, query: str, into_graph: Graph | None = None
     ) -> Graph:
@@ -108,6 +112,7 @@ class OxrdflibRepo(Repo):
                 ):
                     del self.into_store_write_locks[id(into_graph)]
 
+    @traced_query("oxigraph_store")
     async def rdf_query_to_oxigraph_store(
         self, query: str, into_store: Store | None = None
     ) -> Store:
@@ -134,6 +139,7 @@ class OxrdflibRepo(Repo):
                 ):
                     del self.into_store_write_locks[id(into_store)]
 
+    @traced_query("table")
     async def tabular_query_to_table(
         self, query: str, context: URIRef | None = None
     ) -> tuple[URIRef | None, list[dict[str, Any]]]:

@@ -1,0 +1,41 @@
+# FALLBACK: send Prez's telemetry to Application Insights with a connection string.
+#
+# Prefer collector-azure-monitor.yaml, which authenticates with a managed identity.
+# This one works only if the Application Insights resource still allows local
+# (key-based) authentication; this configuration attaches no Entra token.
+#
+# Use with otel/opentelemetry-collector-contrib. Set
+# APPLICATIONINSIGHTS_CONNECTION_STRING in the Collector's environment from a secret.
+# Prez needs only OTEL_EXPORTER_OTLP_ENDPOINT pointing here.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+exporters:
+  azuremonitor:
+    connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
+    sending_queue:
+      batch: {}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [azuremonitor]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [azuremonitor]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [azuremonitor]

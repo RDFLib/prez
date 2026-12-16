@@ -15,6 +15,7 @@ from prez.services.prez_logging import (
     reset_downstream_timings,
     reset_request_ids,
 )
+from prez.services.telemetry import set_span_attributes
 
 log = get_logger(__name__)
 
@@ -42,9 +43,9 @@ def _client_request_id(scope: Scope) -> str | None:
 class RequestCorrelationMiddleware:
     """Correlate logs by Prez and optional client IDs.
 
-    These IDs are application correlation values, not W3C trace IDs. They must remain
-    separate from the ``trace_id`` and ``span_id`` fields supplied by future OTEL
-    instrumentation.
+    These IDs are application correlation values, not W3C trace IDs. They remain
+    separate from the ``trace_id`` and ``span_id`` fields supplied by OpenTelemetry,
+    and are recorded as attributes on the request's server span when it is enabled.
     """
 
     def __init__(self, app: ASGIApp):
@@ -58,6 +59,7 @@ class RequestCorrelationMiddleware:
         request_id = new_request_id()
         client_request_id = _client_request_id(scope)
         tokens = bind_request_ids(request_id, client_request_id)
+        set_span_attributes(get_request_log_attributes())
 
         async def correlated_send(message: Message):
             if message["type"] == "http.response.start":

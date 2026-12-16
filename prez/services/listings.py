@@ -65,6 +65,7 @@ from prez.services.query_generation.umbrella import (
     PrezQueryConstructor,
     merge_listing_query_grammar_inputs,
 )
+from prez.services.telemetry import record_cache_lookup
 
 log = get_logger(__name__)
 
@@ -116,6 +117,7 @@ async def warm_queryables_cache(data_repo: Repo, system_repo: Repo) -> None:
                 data_repo=data_repo,
                 system_repo=system_repo,
                 accept_encoding="gzip",  # Pre-compress for cache
+                warming=True,
             )
             t1 = time.perf_counter()
             log.info(
@@ -156,6 +158,8 @@ async def handle_queryables_rdf_response(
     data_repo: Repo,
     system_repo: Repo,
     accept_encoding: str | None = None,
+    *,
+    warming: bool = False,
 ) -> tuple[io.BytesIO, dict | None] | None:
     """
     Handle queryables RDF responses with caching.
@@ -194,6 +198,10 @@ async def handle_queryables_rdf_response(
             },
         )
 
+        if not warming:
+            record_cache_lookup(
+                "queryables", "hit" if cached_content is not None else "miss"
+            )
         if cached_content is not None:
             log.debug(
                 "Queryables cache hit",
@@ -205,7 +213,17 @@ async def handle_queryables_rdf_response(
                 },
             )
             return io.BytesIO(cached_content), {"Content-Encoding": "gzip"}
+        log.debug(
+            "Queryables cache miss",
+            extra={
+                "event.name": "queryables.cache.miss",
+                "prez.cache.result": "miss",
+                "http.response.header.content-type": selected_mediatype,
+            },
+        )
     else:
+        if not warming:
+            record_cache_lookup("queryables", "skip")
         log.debug(
             "Queryables cache skipped because gzip was not accepted",
             extra={
@@ -215,16 +233,6 @@ async def handle_queryables_rdf_response(
                 "http.response.header.content-type": selected_mediatype,
             },
         )
-
-    # Cache miss - do the expensive work
-    log.debug(
-        "Queryables cache miss",
-        extra={
-            "event.name": "queryables.cache.miss",
-            "prez.cache.result": "miss",
-            "http.response.header.content-type": selected_mediatype,
-        },
-    )
 
     # Extract queryables RDF from the system store
     t0 = time.perf_counter()

@@ -133,7 +133,13 @@ Application code uses standard Python logging. Structured observations are suppl
 
 Every HTTP request receives an opaque Prez correlation ID. It is returned in `X-Request-ID` and added to application logs as `prez.request.id`. A caller may also send a safe, printable `X-Request-ID` of up to 128 characters; Prez records that separately as `prez.client_request.id` and echoes it in `X-Client-Request-ID`. Invalid or repeated client IDs are ignored. These values are correlation IDs, not W3C trace IDs, and Prez does not forward them to downstream services.
 
-This output is temporary application logging designed to ease a future OpenTelemetry migration; it is not OpenTelemetry telemetry. Prez does not yet configure an OpenTelemetry SDK, spans, metrics, exporters, or W3C Trace Context propagation. A future implementation will instrument FastAPI and HTTPX so an incoming `traceparent` continues a distributed trace and OTEL supplies native `trace_id` and `span_id` log fields. The Prez and client correlation IDs will remain separate attributes rather than being converted into trace IDs. The console and JSON schemas have no compatibility guarantee.
+When OpenTelemetry is enabled (below), records written while a span is active also include `trace_id` and `span_id`. The Prez and client correlation IDs remain separate attributes, not trace IDs. The console and JSON schemas have no compatibility guarantee.
+
+#### OpenTelemetry
+
+- **`OTEL_ENABLED`**: Emit OpenTelemetry traces, metrics and logs. Default is `False`. Requires the `otel` extra (`pip install "prez[otel]"`), which the Docker image includes.
+
+Prez sends OTLP over HTTP and is configured with the standard `OTEL_*` environment variables, such as `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` and `OTEL_TRACES_SAMPLER`. Incoming W3C `traceparent` headers continue the caller's trace, and SPARQL requests to a remote endpoint carry it downstream. Prez works with any OTLP-compatible backend: send to an OpenTelemetry Collector and choose the backend there, or use a vendor's OpenTelemetry distro. See [docs/opentelemetry.md](./docs/opentelemetry.md), including examples for Jaeger and Azure Monitor Application Insights.
 
 #### Prez Metadata
 
@@ -152,7 +158,7 @@ Used for displaying RDF with human readable labels.
     - `dcterms:title`
     - `rdfs:label`
     - `sdo:name`
-> When an annotated (`+anot`) mediatype is used, Prez includes triples for *every* URI in the initial response which has one of the above properties. These annotation triples are then cached. The annotations are used for display purposes, for example HTML pages. 
+> When an annotated (`+anot`) mediatype is used, Prez includes triples for *every* URI in the initial response which has one of the above properties. These annotation triples are then cached. The annotations are used for display purposes, for example HTML pages.
 ##### Description Predicates
 Similar to label predicates above.
 - **`DESCRIPTION_PREDICATES`**: List of predicates used for descriptions. Default includes:

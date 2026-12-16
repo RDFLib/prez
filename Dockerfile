@@ -16,16 +16,17 @@ ENV VIRTUAL_ENV=${VIRTUAL_ENV} \
 
 RUN apk add --no-cache pipx git
 
-RUN pipx install poetry==${POETRY_VERSION}
+RUN pipx install poetry==${POETRY_VERSION} && pipx inject poetry poetry-plugin-export==1.9.0
 
 WORKDIR /app
 COPY . .
 
-RUN poetry build
+RUN poetry build && poetry export --only main --extras "server otel" --without-hashes -o /tmp/requirements.txt
 RUN python3 -m venv --system-site-packages ${VIRTUAL_ENV}
 RUN ${VIRTUAL_ENV}/bin/pip3 install --upgrade "pip>=26.2.2"
-RUN ${VIRTUAL_ENV}/bin/pip3 install --no-cache-dir dist/*.whl
-RUN ${VIRTUAL_ENV}/bin/pip3 install uvicorn
+# Install the same coordinated SDK and instrumentation versions tested in CI.
+# Telemetry stays off unless OTEL_ENABLED=true.
+RUN ${VIRTUAL_ENV}/bin/pip3 install --no-cache-dir --no-deps -r /tmp/requirements.txt dist/*.whl && ${VIRTUAL_ENV}/bin/pip3 check
 
 
 #

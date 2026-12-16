@@ -1,10 +1,11 @@
 """Central logging configuration for Prez.
 
 Application code uses ordinary :mod:`logging` loggers and supplies structured data as
-flat, typed ``extra`` attributes. Request correlation IDs are added at the stdout handler
-boundary. They are deliberately distinct from OpenTelemetry trace and span IDs. The
-handler remains a temporary seam that can be replaced by an OpenTelemetry logging
-handler in the future.
+flat, typed ``extra`` attributes. Request correlation IDs are added at the handler
+boundary. They are deliberately distinct from OpenTelemetry trace and span IDs, which
+the stdout formatters add as ``trace_id`` and ``span_id`` when a span is active. When
+OpenTelemetry is enabled, an OpenTelemetry logging handler is attached alongside the
+stdout handler (see :mod:`prez.services.telemetry`).
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, ClassVar
+
+from prez.services.telemetry import current_trace_ids, get_log_handler
 
 
 @dataclass
@@ -161,7 +164,7 @@ class _ConsoleFormatter(logging.Formatter):
                 level = f"{color}{level}{self._RESET}"
 
         output = f"{timestamp} {level} {record.name}: {record.getMessage()}"
-        attributes = _custom_attributes(record)
+        attributes = {**_custom_attributes(record), **current_trace_ids()}
         if attributes:
             fields = " ".join(
                 f"{name}={json.dumps(_json_value(value), default=_json_default, ensure_ascii=False)}"
@@ -195,6 +198,10 @@ class _JsonFormatter(logging.Formatter):
             },
             "resource": self.resource,
         }
+        # Formatting runs in the logging call's context, so the active span is the
+        # one the record belongs to. Not stored on the record, which other handlers
+        # (such as the OpenTelemetry one, which has native fields) also receive.
+        payload.update(current_trace_ids())
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(
@@ -217,9 +224,10 @@ def _utc_timestamp(created: float) -> str:
 def setup_logger(settings: Any) -> None:
     """Configure the ``prez`` logger with one stdout handler.
 
-    Calling this function repeatedly replaces the configured handler rather than adding
-    another one.  Prez does not create log files; process supervisors and collectors are
-    expected to consume stdout.
+    Calling this function repeatedly replaces the configured handlers rather than adding
+    more.  Prez does not create log files; process supervisors and collectors are
+    expected to consume stdout.  When OpenTelemetry is enabled, records are also sent
+    through its logging handler.
     """
     logger = logging.getLogger("prez")
     level = settings.log_level.upper()
@@ -229,9 +237,12 @@ def setup_logger(settings: Any) -> None:
     # host application also configures the root logger.
     logger.propagate = False
 
+    otel_handler = get_log_handler()
     for handler in logger.handlers[:]:
         logger.removeHandler(handler)
-        handler.close()
+        # The OpenTelemetry handler is process-wide and reattached below.
+        if handler is not otel_handler:
+            handler.close()
 
     handler = logging.StreamHandler(sys.stdout)
     handler.setLevel(level)
@@ -242,3 +253,11 @@ def setup_logger(settings: Any) -> None:
     else:
         handler.setFormatter(_ConsoleFormatter(use_colors=sys.stdout.isatty()))
     logger.addHandler(handler)
+
+    if otel_handler is not None:
+        otel_handler.setLevel(level)
+        if not any(
+            isinstance(f, _RequestCorrelationFilter) for f in otel_handler.filters
+        ):
+            otel_handler.addFilter(_RequestCorrelationFilter())
+        logger.addHandler(otel_handler)

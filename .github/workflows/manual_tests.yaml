@@ -50,10 +50,9 @@ jobs:
       # install your root project, if required
       #----------------------------------------------
       - name: Install project
-        run: poetry install --no-interaction --extras "server"
+        run: poetry install --no-interaction --extras "server otel"
       #----------------------------------------------
       #              run test suite
       #----------------------------------------------
       - name: Run tests
         run: poetry run pytest tests
-

@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     listing_count_limit: The maximum number of items to count for a listing endpoint. Counts greater than this limit will be returned as ">N" where N is the limit.
     log_level: Minimum severity emitted by Prez.
     log_format: Stdout format, either console or json.
+    otel_enabled: Enable OpenTelemetry traces, metrics and logs. Requires the "otel"
+        extra. Exporters are configured with the standard OTEL_* environment variables.
     prez_title:
     prez_desc:
     prez_version:
@@ -80,6 +82,7 @@ class Settings(BaseSettings):
     pyoxigraph_data_dir: str = "pyoxigraph_data_dir"
     log_level: str = "INFO"
     log_format: str = "console"
+    otel_enabled: bool = False
     prez_title: Optional[str] = "Prez"
     prez_desc: Optional[str] = (
         "A web framework API for delivering Linked Data. It provides read-only access to "
