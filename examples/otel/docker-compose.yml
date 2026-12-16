@@ -17,11 +17,15 @@ services:
       SPARQL_REPO_TYPE: pyoxigraph_memory
       PYOXIGRAPH_DATA_DIR: /test_data
       LOG_FORMAT: json
+      # Prez logs request completion without the URL query. Uvicorn does not.
+      UVICORN_ACCESS_LOG: "false"
       OTEL_ENABLED: "true"
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
       OTEL_RESOURCE_ATTRIBUTES: deployment.environment.name=local
       OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: health
       OTEL_METRIC_EXPORT_INTERVAL: "15000"
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+      OTEL_PROPAGATORS: tracecontext
     volumes:
       - ../../test_data:/test_data:ro
     depends_on:
@@ -36,6 +40,6 @@ services:
       - jaeger
 
   jaeger:
-    image: jaegertracing/jaeger:latest
+    image: jaegertracing/jaeger:2.23.0
     ports:
       - "16686:16686"

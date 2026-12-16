@@ -4,8 +4,8 @@
 # Azure setup (see docs/opentelemetry.md):
 #   1. Create the Application Insights resource with OTLP support enabled. Its
 #      Overview page lists the endpoints below under "OTLP Connection Info".
-#   2. Give the identity the Collector runs as (the Container App's or pod's managed
-#      identity) the "Monitoring Metrics Publisher" role on that resource's data
+#   2. Give the Collector's managed identity (e.g. the Container App's identity)
+#      the "Monitoring Metrics Publisher" role on that resource's data
 #      collection rule (DCR).
 #   3. Set these Collector environment variables from the Overview page:
 #        AZURE_MONITOR_TRACES_ENDPOINT, AZURE_MONITOR_LOGS_ENDPOINT,
@@ -35,6 +35,8 @@ processors:
 
 extensions:
   azure_auth:
+    # For AKS Workload ID replace this block with workload_identity as shown
+    # in docs/opentelemetry.md. A client ID alone is not a federated credential.
     managed_identity:
       # Empty for a system-assigned identity.
       client_id: ${env:AZURE_CLIENT_ID:-}

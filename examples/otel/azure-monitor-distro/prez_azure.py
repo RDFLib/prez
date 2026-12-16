@@ -14,19 +14,28 @@ user-assigned identity; leave it unset for a system-assigned one.
 
 import os
 
-from azure.identity import ManagedIdentityCredential
+from azure.identity import ManagedIdentityCredential, WorkloadIdentityCredential
 from azure.monitor.opentelemetry import configure_azure_monitor
 
-configure_azure_monitor(
-    credential=ManagedIdentityCredential(client_id=os.environ.get("AZURE_CLIENT_ID")),
-    # Prez instruments FastAPI and its SPARQL HTTP client itself. OpenTelemetry skips
-    # anything already instrumented, so leaving these on does not duplicate spans;
-    # turning them off just leaves both to Prez.
-    instrumentation_options={
-        "fastapi": {"enabled": False},
-        "httpx": {"enabled": False},
-    },
-)
+if os.environ.get("OTEL_ENABLED", "").lower() in {
+    "true",
+    "1",
+    "yes",
+    "on",
+} and os.environ.get("OTEL_SDK_DISABLED", "").lower() not in {"true", "1", "yes", "on"}:
+    configure_azure_monitor(
+        credential=(
+            WorkloadIdentityCredential()
+            if os.environ.get("AZURE_FEDERATED_TOKEN_FILE")
+            else ManagedIdentityCredential(client_id=os.environ.get("AZURE_CLIENT_ID"))
+        ),
+        # Only Prez should create HTTP spans: it strips URL queries and avoids
+        # recording exception payloads before the distro's SDK sees them.
+        instrumentation_options={
+            "fastapi": {"enabled": False},
+            "httpx": {"enabled": False},
+        },
+    )
 
 from prez.app import assemble_app  # noqa: E402
 

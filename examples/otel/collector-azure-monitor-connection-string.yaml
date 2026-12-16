@@ -2,7 +2,7 @@
 #
 # Prefer collector-azure-monitor.yaml, which authenticates with a managed identity.
 # This one works only if the Application Insights resource still allows local
-# (key-based) authentication; the azuremonitor exporter cannot use Entra ID itself.
+# (key-based) authentication; this configuration attaches no Entra token.
 #
 # Use with otel/opentelemetry-collector-contrib. Set
 # APPLICATIONINSIGHTS_CONNECTION_STRING in the Collector's environment from a secret.
