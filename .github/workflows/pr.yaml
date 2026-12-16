@@ -14,6 +14,9 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        telemetry: [locked, core, minimum]
     steps:
       #----------------------------------------------
       #       check-out repo and set-up python
@@ -43,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .venv
-          key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
+          key: venv-${{ matrix.telemetry }}-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('**/poetry.lock') }}
       #----------------------------------------------
       # install dependencies if cache does not exist
       #----------------------------------------------
@@ -53,13 +56,27 @@ jobs:
       #----------------------------------------------
       #              install project
       #----------------------------------------------
-      - name: Install project
-        run: poetry install --no-interaction --extras "server otel"
-      #----------------------------------------------
-      #              run test suite
-      #----------------------------------------------
-      - name: Run tests
-        run: poetry run pytest tests
+      - name: Install locked SDK and run full suite
+        if: matrix.telemetry == 'locked'
+        run: |
+          poetry install --no-interaction --extras "server otel"
+          poetry run pytest tests
+      - name: Check the optional dependency boundary
+        if: matrix.telemetry != 'locked'
+        run: |
+          poetry sync --no-interaction --extras server
+          poetry run python -c 'from importlib.util import find_spec; assert find_spec("opentelemetry.sdk") is None'
+      - name: Install minimum supported OpenTelemetry versions
+        if: matrix.telemetry == 'minimum'
+        run: |
+          poetry run python -m pip install opentelemetry-sdk==1.39.0 \
+            opentelemetry-exporter-otlp-proto-http==1.39.0 \
+            opentelemetry-instrumentation-fastapi==0.60b0 \
+            opentelemetry-instrumentation-httpx==0.60b0 \
+            opentelemetry-instrumentation-logging==0.60b0
+      - name: Run compatibility tests
+        if: matrix.telemetry != 'locked'
+        run: poetry run pytest tests/test_telemetry.py tests/test_logging.py
 
   black-check:
     runs-on: ubuntu-latest
