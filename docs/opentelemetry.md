@@ -55,7 +55,7 @@ Prez's configuration is the same for every backend. Only the deployment around i
 Run a Collector next to Prez, as a sidecar or as a shared service. Point Prez at it, and configure the backend in the Collector. The Collector is also the right place for redaction, filtering and tail sampling.
 
 - [`examples/otel/docker-compose.yml`](../examples/otel/docker-compose.yml) runs Prez, a Collector and Jaeger locally.
-- [`examples/otel/collector-azure-monitor.yaml`](../examples/otel/collector-azure-monitor.yaml) sends to Azure Monitor Application Insights with the Collector's `azuremonitor` exporter. The connection string belongs to the Collector, not Prez.
+- [`examples/otel/collector-azure-monitor.yaml`](../examples/otel/collector-azure-monitor.yaml) sends to Azure Monitor Application Insights, authenticating with a managed identity. See [Azure Monitor Application Insights](#azure-monitor-application-insights) below.
 
 Most observability vendors accept OTLP directly or provide a Collector exporter, so the same pattern works for Grafana, Honeycomb, Datadog, Elastic and others.
 
@@ -64,6 +64,41 @@ Most observability vendors accept OTLP directly or provide a Collector exporter,
 A vendor's OpenTelemetry distro can configure the SDK instead of Prez. If global tracer, meter or logger providers are already set when Prez starts, Prez uses them and does not create its own. Prez still adds its own instrumentation and attaches the log handler to the `prez` logger. That logger does not propagate to the root logger, where distros usually attach their handler.
 
 To use a distro, build an image that installs it and configures it before Prez is imported. [`examples/otel/azure-monitor-distro`](../examples/otel/azure-monitor-distro) does this with the Azure Monitor OpenTelemetry distro. Prez's own image and code do not change.
+
+### Azure Monitor Application Insights
+
+There are two supported routes. Both authenticate with Microsoft Entra ID through a managed identity, so they work when the Application Insights resource has local (key-based) authentication disabled, and neither needs a secret.
+
+| | Collector with native OTLP ingestion | Azure Monitor distro |
+|---|---|---|
+| Example | [`collector-azure-monitor.yaml`](../examples/otel/collector-azure-monitor.yaml) | [`azure-monitor-distro/`](../examples/otel/azure-monitor-distro) |
+| Prez image | Unchanged; the Collector runs as a sidecar | A derived image |
+| Data lands in | A Log Analytics workspace (traces, logs) and an Azure Monitor workspace (metrics), through a data collection rule (DCR), and shows in an OTLP-enabled Application Insights resource | Classic Application Insights tables |
+| Role for the managed identity | Monitoring Metrics Publisher on the DCR | Monitoring Metrics Publisher on the Application Insights resource |
+| Extras | Collector-side filtering, sampling and redaction; easy to change backends | Live Metrics |
+
+**Collector setup (recommended):**
+
+1. Create the Application Insights resource with OTLP support enabled. This creates the workspaces and DCR, and the resource's Overview page lists the traces, logs and metrics endpoints under "OTLP Connection Info". ([Microsoft's guide](https://learn.microsoft.com/azure/azure-monitor/containers/opentelemetry-protocol-ingestion).)
+2. Give the managed identity of the Container App or pod the **Monitoring Metrics Publisher** role on that DCR.
+3. Run `otel/opentelemetry-collector-contrib` as a sidecar with the example config. Set `AZURE_MONITOR_TRACES_ENDPOINT`, `AZURE_MONITOR_LOGS_ENDPOINT` and `AZURE_MONITOR_METRICS_ENDPOINT` from the Overview page, and `AZURE_CLIENT_ID` for a user-assigned identity.
+4. Set on Prez:
+   ```
+   OTEL_ENABLED=true
+   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+   OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta
+   OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram
+   ```
+   Azure Monitor requires delta metrics with exponential histograms. Prez's exporter defaults to cumulative metrics with explicit-bucket histograms. A Collector processor can convert temporality but not histogram type, so set both variables on Prez.
+
+Notes:
+
+- Use a Collector release newer than 0.150.0. The `azure_auth` extension in 0.124.0 to 0.150.0 has an authentication bypass ([GHSA-pjv4-3c63-699f](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/azureauthextension)). It affects only `azure_auth` on a receiver, which the example doesn't do, but newer releases avoid the question entirely. The example uses the 0.167.0 component names (`otlp_http`, exporter-level batching). Microsoft's guide still shows the older `otlphttp` name and batch processor, which 0.167.0 accepts with a deprecation warning.
+- The `azure_auth` extension and the exporters are beta, and the Collector is supported by the OpenTelemetry community rather than Azure support.
+- The data collection endpoints, DCR and workspaces must be in the same region.
+- [`collector-azure-monitor-connection-string.yaml`](../examples/otel/collector-azure-monitor-connection-string.yaml) is a fallback using the `azuremonitor` exporter and a connection string, for resources that still allow local authentication. That exporter cannot use Entra ID itself.
+
+**Network:** the Collector shares the pod's or replica's network, so its outbound traffic leaves the same way as Prez's. Prez reaches it at `localhost:4318`; don't expose that port. Outbound, allow HTTPS to the data collection endpoints from the Overview page (`<name>.<region>-1.ingest.monitor.azure.com` for traces and logs, and `<name>.<region>-1.metrics.ingest.monitor.azure.com` for metrics); the `AzureMonitor` service tag covers them. Managed-identity tokens come from the platform's local identity endpoint, which needs no firewall rule. Behind an egress proxy, set `HTTPS_PROXY` and `NO_PROXY=localhost` on the Collector. For private-only ingestion, use an Azure Monitor Private Link Scope.
 
 ### Azure Functions
 

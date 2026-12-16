@@ -6,7 +6,7 @@
 #
 # Prez only ever speaks OTLP to the Collector. To send to another backend, change the
 # Collector's exporters, not Prez: collector-azure-monitor.yaml sends the same data to
-# Azure Monitor Application Insights.
+# Azure Monitor Application Insights with a managed identity (see docs/opentelemetry.md).
 services:
   prez:
     build:
@@ -28,7 +28,7 @@ services:
       - otel-collector
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:latest
+    image: otel/opentelemetry-collector-contrib:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
       - ./collector.yaml:/etc/otelcol/config.yaml:ro
