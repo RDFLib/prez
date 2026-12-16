@@ -4,7 +4,7 @@ version: "3"
 
 tasks:
   install:
-    cmd: poetry install --extras server
+    cmd: poetry install --extras "server otel"
 
   dev:
     cmd: poetry run python main.py

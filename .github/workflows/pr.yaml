@@ -54,7 +54,7 @@ jobs:
       #              install project
       #----------------------------------------------
       - name: Install project
-        run: poetry install --no-interaction --extras "server"
+        run: poetry install --no-interaction --extras "server otel"
       #----------------------------------------------
       #              run test suite
       #----------------------------------------------

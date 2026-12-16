@@ -14,13 +14,22 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from opentelemetry.sdk.trace import TracerProvider
 
 from prez.config import Settings
 from prez.services import telemetry
 from prez.services.prez_logging import _ConsoleFormatter, _JsonFormatter
 
 REPO_ROOT = Path(__file__).parent.parent
+
+try:
+    from opentelemetry.sdk.trace import TracerProvider
+except ImportError:  # Prez installed without the "otel" extra
+    TracerProvider = None
+
+# Only these tests need the SDK; the rest check that Prez works without it.
+requires_sdk = pytest.mark.skipif(
+    TracerProvider is None, reason='requires the "otel" extra'
+)
 
 TRACEPARENT = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 INCOMING_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
@@ -106,6 +115,7 @@ def test_disabled_instrumentation_is_a_no_op(fresh_state):
     telemetry.instrument_app(object())  # would fail if it tried to instrument
 
 
+@requires_sdk
 def test_resource_defaults_to_prez_identity(fresh_state):
     resource = telemetry._build_resource(Settings(_env_file=None, prez_version="9.9.9"))
     assert resource.attributes["service.name"] == "prez"
@@ -113,6 +123,7 @@ def test_resource_defaults_to_prez_identity(fresh_state):
     assert resource.attributes["service.instance.id"]
 
 
+@requires_sdk
 def test_resource_respects_standard_environment(fresh_state, monkeypatch):
     monkeypatch.setenv("OTEL_SERVICE_NAME", "catalogue-api")
     monkeypatch.setenv(
@@ -136,6 +147,7 @@ def _record() -> logging.LogRecord:
     )
 
 
+@requires_sdk
 def test_stdout_formatters_add_trace_ids_only_inside_a_span():
     assert "trace_id" not in json.loads(_JsonFormatter("1").format(_record()))
     assert "trace_id" not in _ConsoleFormatter().format(_record())
@@ -155,6 +167,7 @@ def test_stdout_formatters_add_trace_ids_only_inside_a_span():
     assert "trace_id" not in record.__dict__
 
 
+@requires_sdk
 def test_prez_uses_existing_provider_and_continues_incoming_trace():
     result = run_isolated(
         DISTRO_PRELUDE
@@ -204,6 +217,7 @@ print("RESULT", json.dumps({{
         )
 
 
+@requires_sdk
 def test_sparql_client_propagates_trace_context_without_leaking_credentials():
     result = run_isolated(
         DISTRO_PRELUDE
@@ -244,6 +258,7 @@ print("RESULT", json.dumps({
     assert "secret" not in result["attributes"]
 
 
+@requires_sdk
 def test_prez_configures_its_own_providers_and_bridges_prez_logs():
     result = run_isolated(
         """
