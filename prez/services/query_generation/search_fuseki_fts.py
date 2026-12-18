@@ -34,7 +34,10 @@ from sparql_grammar import (
 
 from prez.reference_data.prez_ns import PREZ
 from prez.services.prez_logging import get_logger
-from prez.services.query_generation.grammar_helpers import construct_triples
+from prez.services.query_generation.grammar_helpers import (
+    construct_triples,
+    create_filter_exists,
+)
 from prez.services.query_generation.search_default import hash_id_expression
 
 logger = get_logger(__name__)
@@ -308,6 +311,23 @@ class SearchQueryFusekiFTS(ConstructQuery):
                     ggp_list.append(shacl_ggp)
 
         gpnt = GroupOrUnionGraphPattern(ggp_list)
+        # FILTER EXISTS { ?focus_node a ?focus_node_type }
+        # profiles require rdf:type, so untyped matches (e.g. background labels) must not take places in the LIMIT
+        typed_filter = create_filter_exists(
+            GroupGraphPatternSub(
+                [
+                    TriplesBlock(
+                        [
+                            TriplesSameSubjectPath.from_spo(
+                                sr_uri,
+                                IRI(value=RDF.type),
+                                Var(value="focus_node_type"),
+                            )
+                        ]
+                    )
+                ]
+            )
+        )
 
         # SELECT ?focus_node ?predicate ?match ?weight (URI(CONCAT("urn:hash:",
         #   SHA256(CONCAT(STR(?focus_node), STR(?predicate), STR(?match), STR(?weight))))) AS ?hashID)
@@ -324,7 +344,7 @@ class SearchQueryFusekiFTS(ConstructQuery):
                         ]
                     ),
                     where_clause=WhereClause(
-                        GroupGraphPattern(GroupGraphPatternSub([gpnt]))
+                        GroupGraphPattern(GroupGraphPatternSub([gpnt, typed_filter]))
                     ),
                     solution_modifier=SolutionModifier(
                         order_by=OrderClause([OrderCondition.desc(weight)]),
