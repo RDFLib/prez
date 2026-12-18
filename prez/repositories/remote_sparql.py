@@ -222,9 +222,9 @@ class RemoteSparqlRepo(Repo):
         oxigraph_format = OXIGRAPH_SERIALIZER_TYPES_MAP.get(
             response_format, RdfFormat.N_TRIPLES
         )
-        bulk_load_start = time.perf_counter()
-        s.bulk_load(content_bytes, oxigraph_format)
-        bulk_load_ms = (time.perf_counter() - bulk_load_start) * 1000
+        load_start = time.perf_counter()
+        s.load(content_bytes, oxigraph_format)
+        load_ms = (time.perf_counter() - load_start) * 1000
         total_ms = (time.perf_counter() - total_start) * 1000
         log.debug(
             "Remote SPARQL results loaded into Oxigraph",
@@ -236,7 +236,7 @@ class RemoteSparqlRepo(Repo):
                 "prez.oxigraph.rdf_format": str(oxigraph_format),
                 "response_size_bytes": len(content_bytes),
                 "remote_read_duration_ms": round(read_ms, 1),
-                "bulk_load_duration_ms": round(bulk_load_ms, 1),
+                "load_duration_ms": round(load_ms, 1),
                 "duration_ms": round(total_ms, 1),
             },
         )
