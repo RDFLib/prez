@@ -64,7 +64,7 @@ class PyoxigraphRepo(Repo):
         blank node returned by two separate queries arrives as two nodes rather than
         one. That is what a blank node label means - it is scoped to the document it
         arrives in - and it is what prez already does everywhere else: the rdflib
-        path below has always parsed N-Triples, and ``RemoteSparqlRepo`` bulk-loads
+        path below has always parsed N-Triples, and ``RemoteSparqlRepo`` loads
         the endpoint's N-Triples response, so a deployment against Fuseki has never
         joined blank nodes across queries. The embedded store was the one path that
         did, and now the repository types agree.
@@ -74,7 +74,7 @@ class PyoxigraphRepo(Repo):
         if not ntriples_bytes or len(ntriples_bytes) < 3:
             return into_
         if isinstance(into_, Store):
-            into_.bulk_load(ntriples_bytes, RdfFormat.N_TRIPLES)
+            into_.load(ntriples_bytes, RdfFormat.N_TRIPLES)
             return into_
         return into_.parse(data=ntriples_bytes, format="ntriples")
 

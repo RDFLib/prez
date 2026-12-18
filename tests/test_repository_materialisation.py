@@ -5,13 +5,19 @@ per-triple work out of Python. A consequence worth stating in a test: blank node
 labels are scoped to the document they arrive in, so a blank node in one query's
 results is a different node from one in another query's results. Prez's rdflib path
 has always behaved this way, and so has every deployment against a remote endpoint,
-which bulk-loads the endpoint's N-Triples response.
+which loads the endpoint's N-Triples response.
 """
 
+import random
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
 import pytest
 from pyoxigraph import BlankNode, NamedNode, RdfFormat, Store
 
+from prez.config import settings
 from prez.repositories import PyoxigraphRepo
+from prez.repositories.remote_sparql import RemoteSparqlRepo
 
 GEOMETRY = "http://www.opengis.net/ont/geosparql#hasGeometry"
 WKT = "http://www.opengis.net/ont/geosparql#asWKT"
@@ -75,3 +81,63 @@ async def test_empty_results_leave_the_store_alone(repo):
         "CONSTRUCT { ?s <http://nothing> ?o } WHERE { ?s <http://nothing> ?o }"
     )
     assert len(store) == 0
+
+
+def _features_with_geometries(count: int) -> str:
+    """N-Triples for ``count`` features, each with a blank node geometry."""
+    return "".join(
+        f"<http://feature/{i}> <{GEOMETRY}> _:g{i} .\n"
+        f'_:g{i} <{WKT}> "POINT({i} 0)" .\n'
+        for i in range(count)
+    )
+
+
+def _assert_each_geometry_is_one_node(store: Store, count: int):
+    """Each feature's geometry is one blank node, and it is the node with the WKT."""
+    geometries = {
+        quad.object for quad in store.quads_for_pattern(None, NamedNode(GEOMETRY), None)
+    }
+    with_wkt = {
+        quad.subject for quad in store.quads_for_pattern(None, NamedNode(WKT), None)
+    }
+    assert len(geometries) == count
+    assert geometries == with_wkt
+
+
+@pytest.mark.asyncio
+async def test_blank_nodes_survive_a_large_result():
+    """Blank nodes keep their identity in a large query result.
+
+    The UNION returns every triple twice, so the result is large and the triples
+    about one blank node are far apart in it.
+    """
+    count = 2000
+    store = Store()
+    store.load(_features_with_geometries(count).encode(), RdfFormat.N_TRIPLES)
+    pattern = f"?f <{GEOMETRY}> ?g . ?g <{WKT}> ?wkt"
+    result = await PyoxigraphRepo(store).rdf_query_to_oxigraph_store(
+        f"CONSTRUCT {{ {pattern} }} WHERE {{ {{ {pattern} }} UNION {{ {pattern} }} }}"
+    )
+    _assert_each_geometry_is_one_node(result, count)
+
+
+@pytest.mark.asyncio
+async def test_blank_nodes_survive_a_large_remote_response():
+    """Blank nodes keep their identity in a large remote endpoint response.
+
+    The response's triples are shuffled, as an endpoint returns them in no set
+    order, so the triples about one blank node are far apart in it.
+    """
+    count = 2000
+    lines = _features_with_geometries(count).splitlines(keepends=True)
+    random.Random(0).shuffle(lines)
+    response = httpx.Response(
+        200,
+        content="".join(lines).encode(),
+        headers={"content-type": "application/n-triples"},
+    )
+    with patch.object(settings, "sparql_endpoint", "http://test-sparql-endpoint.com"):
+        remote_repo = RemoteSparqlRepo(Mock(spec=httpx.AsyncClient))
+    with patch.object(remote_repo, "_send_query", AsyncMock(return_value=response)):
+        result = await remote_repo.rdf_query_to_oxigraph_store("CONSTRUCT {} WHERE {}")
+    _assert_each_geometry_is_one_node(result, count)
